@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MAX.IRISH | Private Tracker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;900&family=JetBrains+Mono&display=swap" rel="stylesheet">
+    <style>
+        :root { --pistachio: #93C572; --bg: #f8faf8; }
+        body { background: var(--bg); font-family: 'Outfit', sans-serif; margin: 0; }
+        .mono { font-family: 'JetBrains Mono', monospace; }
+        .card { background: white; border-radius: 24px; border: 1px solid rgba(0,0,0,0.06); box-shadow: 0 10px 30px rgba(0,0,0,0.02); }
+        nav { background: rgba(255,255,255,0.8); backdrop-filter: blur(12px); border-bottom: 1px solid rgba(0,0,0,0.05); z-index: 100; }
+    </style>
+</head>
+<body class="pb-20">
+
+    <nav class="fixed top-0 w-full px-6 py-4 flex justify-between items-center">
+        <div class="text-2xl font-black italic">MAX<span class="text-[var(--pistachio)]">.</span></div>
+        <button onclick="refreshAll()" class="bg-[var(--pistachio)] text-white font-black px-6 py-2 rounded-full text-xs uppercase tracking-tighter">Sync Now</button>
+    </nav>
+
+    <main class="pt-32 px-6 max-w-4xl mx-auto">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
+            <div class="card p-8 bg-black text-white">
+                <p class="text-[10px] uppercase opacity-40 font-bold mb-1">Total Value</p>
+                <h1 id="totalValue" class="text-5xl font-black mono">$0.00</h1>
+            </div>
+            <div class="card p-8">
+                <p class="text-[10px] uppercase text-gray-400 font-bold mb-1">Sync Status</p>
+                <div id="syncStatus" class="text-xl font-black text-[var(--pistachio)] italic">Waiting...</div>
+            </div>
+        </div>
+
+        <div id="walletList" class="space-y-4 mb-12"></div>
+
+        <div class="card p-8">
+            <h3 class="font-black text-xl mb-6">Manage Assets</h3>
+            <div class="space-y-4">
+                <input id="coinId" class="w-full p-4 bg-gray-100 rounded-xl font-bold" placeholder="Coin ID (bitcoin, litecoin, ethereum)">
+                <input id="coinAddr" class="w-full p-4 bg-gray-100 rounded-xl font-bold" placeholder="Public Wallet Address">
+                <button onclick="addAsset()" class="w-full bg-black text-white p-4 rounded-xl font-black uppercase text-xs">Add Asset</button>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        let state = JSON.parse(localStorage.getItem('max_v4')) || { assets: [] };
+
+        async function addAsset() {
+            const id = document.getElementById('coinId').value.trim().toLowerCase();
+            const addr = document.getElementById('coinAddr').value.trim();
+            if(id && addr) {
+                state.assets.push({ id, address: addr, balance: 0, price: 0 });
+                save(); render(); refreshAll();
+            }
+        }
+
+        async function refreshAll() {
+            const status = document.getElementById('syncStatus');
+            status.innerText = "Connecting to Blockchain...";
+            
+            try {
+                // Fetch prices in one go
+                const ids = state.assets.map(a => a.id).join(',');
+                const pRes = await fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${ids}&vs_currencies=usd`);
+                const pData = await pRes.json();
+
+                for (let a of state.assets) {
+                    a.price = pData[a.id]?.usd || 0;
+
+                    // REAL-TIME BTC BALANCE FETCH (Blockstream)
+                    if(a.id === 'bitcoin') {
+                        const bRes = await fetch(`https://blockstream.info/api/address/${a.address}`);
+                        const bData = await bRes.json();
+                        a.balance = (bData.chain_stats.funded_txo_sum - bData.chain_stats.spent_txo_sum) / 100000000;
+                    }
+                    // REAL-TIME LTC BALANCE FETCH (BlockCypher)
+                    if(a.id === 'litecoin') {
+                        const lRes = await fetch(`https://api.blockcypher.com/v1/ltc/main/addrs/${a.address}/balance`);
+                        const lData = await lRes.json();
+                        a.balance = lData.balance / 100000000;
+                    }
+                }
+                status.innerText = "Everything Live";
+                save(); render();
+            } catch (e) {
+                status.innerText = "Sync Error (Check Wi-Fi)";
+            }
+        }
+
+        function render() {
+            const list = document.getElementById('walletList');
+            let total = 0;
+            list.innerHTML = '';
+            state.assets.forEach((a, i) => {
+                const val = a.balance * a.price;
+                total += val;
+                list.innerHTML += `<div class="card p-6 flex justify-between items-center">
+                    <div><span class="text-[10px] font-black opacity-30 uppercase">${a.id}</span><div class="text-xl font-black mono">${a.balance.toFixed(5)}</div></div>
+                    <div class="text-right"><div class="text-xl font-black mono">$${val.toLocaleString()}</div><button onclick="remove(${i})" class="text-[10px] text-red-400 font-bold uppercase">Delete</button></div>
+                </div>`;
+            });
+            document.getElementById('totalValue').innerText = `$${total.toLocaleString()}`;
+        }
+
+        function remove(i) { state.assets.splice(i, 1); save(); render(); }
+        function save() { localStorage.setItem('max_v4', JSON.stringify(state)); }
+        window.onload = () => { render(); if(state.assets.length) refreshAll(); };
+    </script>
+</body>
+</html>
